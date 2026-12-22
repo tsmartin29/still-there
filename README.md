@@ -36,7 +36,7 @@ Bold is also used to stress a word, like **Never** in the example. A check that 
 
 ## What it reads
 
-| | |
+| | What is read |
 |---|---|
 | The manual | Markdown (`.md`, `.mdx`): bold. reStructuredText: bold, `:guilabel:` and `:menuselection:`. A menu path such as **Settings > Users** counts as two. Code blocks are skipped. |
 | The app's words | `.json`, `.arb`, `.po`, `.pot`, `.yml`, `.properties`, `.ini`, `.ftl`, Apple `.strings`, Android `.xml`, `.xliff`, `.resx`. Any other file is read as code: the texts in quotes and between tags. |

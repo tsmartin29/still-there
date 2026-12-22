@@ -10,7 +10,7 @@ python3 still_there.py starlight_help/src/content --words web/templates --words 
 python3 still_there.py docs/docs --words i18n/en.json
 ```
 
-The rules were written before the tool saw these projects and were not changed afterwards. The verdicts were made by an AI agent, Claude, that looked up every one in the manual, in the app and in the commit.
+The rules were written before the tool saw these projects and were not changed afterward. The verdicts were made by an AI agent, Claude, that looked up every one in the manual, in the app and in the commit.
 
 | | Where | Quoted | What the tool says | Verdict | Why |
 |---|---|---|---|---|---|

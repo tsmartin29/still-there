@@ -59,7 +59,7 @@ class WordsInTheApp(unittest.TestCase):
 
     def test_gettext(self):
         text = '#: a.c:3\nmsgid "&Save draft"\nmsgstr ""\n\nmsgid ""\n"A long "\n"line"\nmsgstr "x"\nmsgid "File"\nmsgid_plural "Files"\n'
-        self.assertEqual(self.words("app.pot", text), ["A long line", "File", "Files", "Save draft"])
+        self.assertEqual(self.words("app.pot", text), ["A long line", "File", "Files", "Save draft", "x"])
 
     def test_android(self):
         self.assertEqual(self.words("strings.xml", '<resources>\n<string name="save">Save draft</string>\n</resources>'), ["Save draft"])

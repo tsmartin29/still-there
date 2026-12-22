@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """still-there: are the words your manual quotes still in the app?"""
 import argparse
+import contextlib
+import difflib
+import functools
 import html
 import json
 import os
@@ -10,7 +13,7 @@ import sys
 from collections import namedtuple
 
 Quote = namedtuple("Quote", "path line words")
-Gone = namedtuple("Gone", "commit date subject now")          # now: what the app says instead, or None
+Gone = namedtuple("Gone", "when now")                         # when: the commit, its day and its first line. now: what the app says instead, or None
 
 
 # ---------------------------------------------------------------- the manual
@@ -38,9 +41,12 @@ def quoted(path, text):
     return out
 
 
+STRAIGHT = str.maketrans("‘’“”", "''\"\"")
+
+
 def plain(words):
     """The words alone: without tags, links, code marks and quotes around them, or the colon or dots after them."""
-    words = html.unescape(re.sub(r"</?\w[^>]*>", "", words))
+    words = html.unescape(re.sub(r"</?\w[^>]*>", "", words)).translate(STRAIGHT)
     words = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", words)
     words = re.sub(r"\s+", " ", words.replace("`", "").replace("\\", ""))
     return words.strip(" \"'“”‘’«»*_").rstrip(" :;,.…").rstrip("\"'“”‘’»*_")
@@ -64,48 +70,60 @@ def manual(paths):
 # ---------------------------------------------------------------- the app
 
 STRING = r'"((?:\\.|[^"\\])*)"'
-LINES = {                                                      # how one line of a file with words looks: (key, words)
-    ".json": re.compile(r"^\s*%s\s*:\s*%s" % (STRING, STRING), re.M),
+LINES = {                                                      # how the files with an app's words look: (key, words)
     ".strings": re.compile(r"^\s*%s\s*=\s*%s\s*;" % (STRING, STRING), re.M),
-    ".yml": re.compile(r"^\s*([\w.\-]+):[ \t]+[\"']?([^\s\"'#&*|>\[{][^\n]*?)[\"']?[ \t]*$", re.M),
     ".properties": re.compile(r"^\s*([\w.\-]+)\s*=\s*([^\n]+)$", re.M),
     ".xml": re.compile(r"<(?:string|item|source|value)\b(?:[^>]*?name=\"([^\"]*)\")?[^>]*>(.*?)</(?:string|item|source|value)>", re.S),
-    ".po": re.compile(r"^(msgid|msgid_plural)\s+((?:%s\s*)+)" % STRING.replace("((?:", "(?:(?:"), re.M),
 }
 SAME = {".arb": ".json", ".yaml": ".yml", ".ini": ".properties", ".ftl": ".properties", ".xlf": ".xml", ".xliff": ".xml", ".resx": ".xml", ".pot": ".po"}
-CODE = re.compile(r"\"((?:\\.|[^\"\\\n])+)\"|'((?:\\.|[^'\\\n])+)'|`([^`]+)`|>([^<>{}]*[^\s<>{}][^<>{}]*)<")
+CODE = re.compile(r"\"((?:\\.|[^\"\\\n])+)\"|'((?:\\.|[^'\\\n])+)'|`([^`]+)`"                   # texts in quotes,
+                  r"|(?<=>)([^<>{}]*[^\s<>{}][^<>{}]*)(?=[<{])|(?<=\})([^<>{}]*[^\s<>{}][^<>{}]*)(?=<)")    # between tags, and between a tag and a {value}
 
 
 def app_strings(path, text):
     """[(key or None, words)] of a file with the app's words. Raises ValueError when it is a broken one."""
-    if path.endswith((".json", ".arb")):
-        return [(k, plain(s)) for k, s in _leaves(json.loads(text)) if plain(s)]
-    return _strings(path, text)
-
-
-def _strings(path, text):
-    """The same for any piece of such a file, for example the lines one commit took out."""
     kind = os.path.splitext(path)[1].lower()
     kind = SAME.get(kind, kind)
-    if kind not in LINES:
-        return [(None, plain(_unescape(next(g for g in m.groups() if g)))) for m in CODE.finditer(text)]
-    out = []
-    for key, words in LINES[kind].findall(text):
-        if kind == ".po":                                      # a long text stands on several lines, each in quotes
-            key, words = None, _no_accelerator("".join(re.findall(STRING, words)))
-        out.append((key, plain(_unescape(words))))
-    return [(k, w) for k, w in out if w]
+    if kind == ".json":
+        found = _leaves(json.loads(text))
+    elif kind == ".po":
+        found = _gettext(text)
+    elif kind == ".yml":
+        found = _yaml(text)
+    elif kind in LINES:
+        found = [(k or None, _unescape(w)) for k, w in LINES[kind].findall(text)]
+    else:
+        found = [(None, _unescape(next(g for g in m.groups() if g))) for m in CODE.finditer(text)]
+    return [(k, w) for k, w in ((k, plain(w)) for k, w in found) if w]
 
 
-def _leaves(node, key=None):
+def _leaves(node, key=""):
     if isinstance(node, str):
         yield key, node
-    elif isinstance(node, dict):
-        for k, v in node.items():
-            yield from _leaves(v, k)
-    elif isinstance(node, list):
-        for v in node:
-            yield from _leaves(v, key)
+    elif isinstance(node, (dict, list)):
+        for k, v in node.items() if isinstance(node, dict) else enumerate(node):
+            yield from _leaves(v, "%s.%s" % (key, k))
+
+
+def _gettext(text):
+    """The texts of a .po or .pot file. The msgid is the English text in most projects and only a key in others, so both sides count."""
+    key = ""
+    for what, words in re.findall(r"^(msgid|msgid_plural|msgstr(?:\[\d+\])?)\s+((?:\"(?:\\.|[^\"\\])*\"\s*)+)", text, re.M):
+        words = _no_accelerator(_unescape("".join(re.findall(STRING, words))))
+        if what == "msgid":
+            key = words
+        if key:                                                # without one it is the head of the file
+            yield None if what.startswith("msgid") else "%s %s" % (key, what), words
+
+
+def _yaml(text):
+    above = []                                                 # [(how far in, key)] of the lines this one belongs to
+    for indent, key, words in re.findall(r"^([ \t]*)([\w.\-]+):(?:[ \t]+([^\n]*?))?[ \t]*$", text, re.M):
+        while above and above[-1][0] >= len(indent):
+            above.pop()
+        above.append((len(indent), key))
+        if words and not re.match(r"[#&*|>\[{]", words):
+            yield ".".join(k for _, k in above), _unescape(re.sub(r"^([\"'])(.*)\1$", r"\2", words))
 
 
 def _unescape(words):
@@ -154,27 +172,84 @@ def git(repo, *args):
 
 
 def used_to_say(repo, path, since=None):
-    """{words: Gone} for everything a commit took out of this file (also under an older name) or folder, the last time it went away."""
-    one_file = ["--follow"] if os.path.isfile(os.path.join(repo, path)) else []
-    log = git(repo, "log", "--format=%x01%H %cs %s", "-p", "-U0", "-M", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", *one_file,
-              *(["--since=" + since] if since else []), "--", path)
+    """{words: Gone} for everything that went out of this file (also under an older name) or folder, the last time it did."""
     gone = {}
-    for commit in log.split("\x01")[1:]:
-        head, _, diff = commit.partition("\n")
-        name, date, subject = (head.split(" ", 2) + [""])[:3]
-        out, new = [], []                                      # [(key, words, what stands in its place in the same spot)], [(key, words)]
-        for piece in re.split(r"^(?=@@ |diff --git )", diff, flags=re.M):
-            m = re.search(r"^--- a/([^\t\n]+)", piece, re.M)
-            file = m.group(1) if m else file if piece.startswith("@@") else path
-            if piece.startswith("@@"):
-                old, now = (_strings(file, "\n".join(l[1:] for l in piece.split("\n")[1:] if l.startswith(sign))) for sign in "-+")
-                out += [(k, w, now[i][1] if len(old) == len(now) else None) for i, (k, w) in enumerate(old)]
-                new += now
-        by_key = {k: w for k, w in new if k}
-        for key, words, instead in out:
-            if words not in gone:                              # the newest commit comes first
-                gone[words] = Gone(name[:9], date, subject, by_key.get(key) if key else instead)
+    with _files_as_they_were(repo) as read:
+        strings = functools.lru_cache(maxsize=500)(lambda name, blob: _readable(name, read(blob)))
+        steps = [("not committed yet", name, git(repo, "rev-parse", "HEAD:./" + name).strip(), name, None)
+                 for name in git(repo, "diff", "--relative", "--name-only", "--diff-filter=MD", "HEAD", "--", path).split("\n") if name]
+        for when, old_name, old, new_name, new in [*steps, *_steps(repo, path, since)]:      # the newest first
+            before = strings(old_name, old)
+            after = strings(new_name, new) if new else _readable(new_name, _on_disk(repo, new_name))
+            if before is not None and after is not None:
+                for words, now in _went(before, after):
+                    gone.setdefault(words, Gone(when, now))
     return gone
+
+
+def _steps(repo, path, since):
+    """[(when, name before, blob before, name after, blob after)] for every file a commit changed, the newest first"""
+    one_file = ["--follow"] if os.path.isfile(os.path.join(repo, path)) else []
+    log = git(repo, "log", "--format=%x01%H %cs %s", "--raw", "--no-abbrev", "-M", *one_file, *(["--since=" + since] if since else []), "--", path)
+    for commit in log.split("\x01")[1:]:
+        head, _, files = commit.partition("\n")
+        for old, new, names in re.findall(r"^:\d+ \d+ (\w+) (\w+) \w+\t([^\n]+)$", files, re.M):
+            names = names.split("\t")
+            yield "%s %s" % (head[:9], head[41:].strip()[:81]), names[0], old, names[-1], new
+
+
+@contextlib.contextmanager
+def _files_as_they_were(repo):
+    """A function that reads a file from the history. One git process does it for all of them."""
+    with subprocess.Popen(["git", "cat-file", "--batch"], cwd=repo, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as pipe:
+        def read(blob):
+            if not blob.strip("0"):
+                return ""
+            pipe.stdin.write(blob.encode() + b"\n")
+            pipe.stdin.flush()
+            head = pipe.stdout.readline().split()
+            return "" if head[-1] == b"missing" else pipe.stdout.read(int(head[-1]) + 1).decode("utf-8", "replace")
+        yield read
+        pipe.stdin.close()
+
+
+def _on_disk(repo, name):
+    try:
+        with open(os.path.join(repo, name), encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except FileNotFoundError:
+        return ""
+
+
+def _readable(name, text):
+    """The words of one version of a file. None when that version was broken, so it says nothing about what went away."""
+    try:
+        return app_strings(name, text) if text else []
+    except ValueError:
+        return None
+
+
+def _went(before, after):
+    """[(words, what stands in their place or None)] for all that is in the one version and not in the other"""
+    left, old, new = {w for _, w in after}, dict(before), dict(after)
+    lost = [(k, w) for k, w in before if w not in left]
+    if not lost:
+        return []
+    twice = {k for pairs in (before, after) for k in _more_than_once(k for k, _ in pairs)}
+    out = [(w, new.get(k) if k not in twice and old.get(k) == w else None) for k, w in lost if k]
+    if len(out) < len(lost):                                   # texts without a key: what stands in the same spot
+        a, b = [w for k, w in before if not k], [w for k, w in after if not k]
+        for how, i, j, m, n in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+            if how in ("replace", "delete"):
+                out += [(w, b[m + x] if j - i == n - m else None) for x, w in enumerate(a[i:j]) if w not in left]
+    return out
+
+
+def _more_than_once(keys):
+    seen, twice = set(), set()
+    for k in keys:
+        (twice if k in seen else seen).add(k)
+    return twice
 
 
 def says_now(app, gone, words):
@@ -186,19 +261,27 @@ def says_now(app, gone, words):
     return None
 
 
+def how_far_back(repo, words, since):
+    """In words, how much of the past it can see."""
+    if git(repo, "rev-parse", "--is-shallow-repository").strip() == "true":
+        return " or in the short history of this copy"
+    if since and any(git(repo, "rev-list", "--count", "HEAD", "--", p) != git(repo, "rev-list", "--count", "--since=" + since, "HEAD", "--", p) for p in words):
+        return " since " + since
+    return ", now or before"
+
+
 # ---------------------------------------------------------------- the command
 
 def check(manuals, repo, words, since=None):
-    """-> ([(quote, how, more)], files it could not read). how: there, capitals, gone, never."""
+    """-> ([(quote, how, more)], files it could not read). how: there, capitals, gone, unknown."""
     strings, unread = [], []
     for path in words:
         files = [f for f in git(repo, "ls-files", "-z", "--", path).split("\0") if f and os.path.isfile(os.path.join(repo, f))]
         if not files:
-            raise GitError("no words in %s" % path)
+            raise GitError("no words in %s (it has to be in git)" % path)
         for f in files:
             try:
-                with open(os.path.join(repo, f), encoding="utf-8") as h:
-                    strings += app_strings(f, h.read())
+                strings += app_strings(f, _on_disk(repo, f))
             except ValueError:
                 unread.append(f)
     pages = [p for m in manuals for p in manual([m])]
@@ -215,24 +298,23 @@ def check(manuals, repo, words, since=None):
                     gone = {w: g for path in reversed(words) for w, g in used_to_say(repo, path, since).items()}
                     before = App([(None, w) for w in gone])
                 own = before.find(q.words)
-                how, more = ("gone", (gone[own], says_now(app, gone, gone[own].now))) if own else ("never", None)
+                how, more = ("gone", (gone[own], says_now(app, gone, gone[own].now))) if own else ("unknown", None)
             out.append((q, how, more))
     return out, unread
 
 
-def show(got, everything):
+def show(got, everything, back):
     for q, how, more in got:
         place = '%s:%d  "%s"' % q
         if how == "gone":
-            g, now = more
-            print("%s is %s  (%s %s %s)" % (place, 'now "%s"' % now if now else "gone", g.commit, g.date, g.subject[:70]))
+            print("%s is %s  (%s)" % (place, 'now "%s"' % more[1] if more[1] else "gone", more[0].when))
         elif everything and how == "capitals":
             print('%s is written "%s" in the app' % (place, more))
-        elif everything and how == "never":
-            print("%s was never one of the app's words" % place)
-    n = {how: sum(h == how for _, h, _ in got) for how in ("there", "capitals", "gone", "never")}
-    print("still-there: %d quoted, %d in the app%s, %d gone from it, %d never the app's" % (
-        len(got), n["there"] + n["capitals"], " (%d with other capitals)" % n["capitals"] if n["capitals"] else "", n["gone"], n["never"]))
+        elif everything and how == "unknown":
+            print("%s was not found in the app%s" % (place, back))
+    n = {how: sum(h == how for _, h, _ in got) for how in ("there", "capitals", "gone", "unknown")}
+    print("still-there: %d quoted, %d in the app%s, %d gone from it, %d not found in it%s" % (
+        len(got), n["there"] + n["capitals"], " (%d with other capitals)" % n["capitals"] if n["capitals"] else "", n["gone"], n["unknown"], back))
     return n["gone"]
 
 
@@ -242,19 +324,25 @@ def main(argv=None):
     ask.add_argument("--words", action="append", required=True, metavar="PATH", help="a file or folder with the words the app shows, for example app/i18n/en.json (may be given more than once)")
     ask.add_argument("--repo", default=".", help="where the app is, when the manual lives somewhere else (default: here)")
     ask.add_argument("--since", metavar="DATE", help='how far back to look for words that went away, for example "1 year ago" (default: the whole history)')
-    ask.add_argument("--all", action="store_true", help="also list the words that differ in capitals, and those that were never the app's")
+    ask.add_argument("--all", action="store_true", help="also list the words that differ in capitals, and those that were not found in the app at all")
     given = ask.parse_args(argv)
     try:
+        try:
+            git(given.repo, "rev-parse", "--git-dir")
+        except (GitError, OSError):
+            raise GitError("%s is not in a git project" % ("this folder" if given.repo == "." else given.repo))
         got, unread = check(given.manual, given.repo, given.words, given.since)
-        short = git(given.repo, "rev-parse", "--is-shallow-repository").strip() == "true"
+        back = how_far_back(given.repo, given.words, given.since)
     except GitError as e:
-        print("still-there: %s" % e, file=sys.stderr)
+        print("still-there: %s" % str(e).split("\n")[0], file=sys.stderr)
         return 2
-    gone = show(got, given.all)
+    gone, short = show(got, given.all, back), "short history" in back
     for path in unread:
         print("could not read %s" % path)
     if short:
         print("this copy has a short history, so words that went away before it starts cannot be seen (git fetch --unshallow)")
+    elif back.startswith(" since"):
+        print('looked no further back than "%s", so words that went away earlier are among those not found' % given.since)
     return 1 if gone else 2 if unread or short else 0
 
 

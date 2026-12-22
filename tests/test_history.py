@@ -23,7 +23,7 @@ class Gone(WithARepo):
     def test_nothing_is_gone(self):
         code, said = self.check()
         self.assertEqual(code, 0, said)
-        self.assertEqual(said, "still-there: 3 quoted, 2 in the app, 0 gone from it, 1 never the app's\n")
+        self.assertEqual(said, "still-there: 3 quoted, 2 in the app, 0 gone from it, 1 not found in it, now or before\n")
 
     def test_the_app_says_it_differently_now(self):
         self.app(save="Keep draft", close="Close", out="Sign out")
@@ -77,14 +77,14 @@ class Gone(WithARepo):
         self.repo.commit()
         code, said = self.check("--all")
         self.assertEqual(code, 0)
-        self.assertIn('docs/a.md:1  "Never" was never one of the app\'s words', said)
+        self.assertIn('docs/a.md:1  "Never" was not found in the app, now or before', said)
         self.assertIn('docs/a.md:1  "Sign Out" is written "Sign out" in the app', said)
 
     def test_other_capitals_are_counted_but_only_listed_when_asked(self):
         self.repo.write("docs/a.md", "Press **Sign Out**.\n")
         self.repo.commit()
         code, said = self.check()
-        self.assertEqual((code, said), (0, "still-there: 1 quoted, 1 in the app (1 with other capitals), 0 gone from it, 0 never the app's\n"))
+        self.assertEqual((code, said), (0, "still-there: 1 quoted, 1 in the app (1 with other capitals), 0 gone from it, 0 not found in it, now or before\n"))
 
     def test_the_key_says_which_words_took_their_place(self):
         """Also when lines around it went away in the same commit, in a folder, with somebody's own git settings and an accent in the name."""
@@ -129,6 +129,81 @@ class Gone(WithARepo):
         self.repo.commit("move the words")
         self.assertIn('"Save draft" is now "Keep draft"  (%s ' % commit[:9], self.check(words="words.json")[1])
 
+    def rename(self, path, before, after, words="Save draft"):
+        """One commit with the old words in this file, one with the new. -> what the tool prints"""
+        self.repo.write(path, before)
+        self.repo.write("docs/a.md", "Press **%s**.\n" % words)
+        self.repo.commit("before")
+        self.repo.write(path, after)
+        self.repo.commit("after")
+        return self.check(words=path)[1]
+
+    def test_text_on_its_own_line_between_tags(self):
+        for path in ("page.tsx", "page.html", "page.vue"):
+            with self.subTest(path=path):
+                page = '<p>Hello</p>\n<button\n  class="big"\n>\n  %s\n</button>\n'
+                self.assertIn('"Save draft" is now "Keep draft"', self.rename(path, page % "Save draft", page % "Keep draft"))
+
+    def test_text_beside_a_value(self):
+        page = "<p>Hello</p>\n<button>%s {name}</button>\n"
+        self.assertIn('"Save draft" is now "Keep draft"', self.rename("page.tsx", page % "Save draft", page % "Keep draft"))
+
+    def test_json_on_one_line(self):
+        self.assertIn('"Save draft" is now "Keep draft"', self.rename("w.json", '{"a": "Share", "save": "Save draft"}', '{"b": "New", "a": "Share", "save": "Keep draft"}'))
+
+    def test_gettext_with_keys(self):
+        page = 'msgid ""\nmsgstr "Language: en\\n"\n\nmsgid "draft.save"\nmsgstr "%s"\n\nmsgid "share"\nmsgstr "Share"\n'
+        self.assertIn('"Save draft" is now "Keep draft"', self.rename("en.po", page % "Save draft", page % "Keep draft"))
+
+    def test_the_same_key_in_two_places(self):
+        self.assertIn('"Two" is now "Zwei"', self.rename("w.json", '{"a": {"title": "One"}, "b": {"title": "Two"}}', '{"a": {"title": "One"}, "b": {"title": "Zwei"}}', "Two"))
+        self.assertIn('"Two" is now "Zwei"', self.rename("w.yml", "a:\n  title: One\nb:\n  title: Two\n", "a:\n  title: One\nb:\n  title: Zwei\n", "Two"))
+
+    def test_a_curly_apostrophe_is_an_apostrophe(self):
+        self.app(save="Don't save")
+        self.repo.write("docs/a.md", "Press **Don\u2019t save**.\n")
+        self.repo.commit()
+        self.assertIn("1 in the app", self.check()[1])
+
+    def test_a_change_that_is_not_committed_yet(self):
+        """The words went away on disk. An older commit that took them out, and was undone since, has nothing to do with it."""
+        self.app(save="Store", close="Close")
+        self.repo.commit("renamed")
+        self.app(save="Save draft", close="Close")
+        self.repo.commit("undone")
+        self.app(save="Keep draft", close="Close")
+        code, said = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('"Save draft" is now "Keep draft"  (not committed yet)', said)
+        self.repo.write("src/page.tsx", "<b>Export all</b>\n")
+        self.repo.write("docs/a.md", "**Export all**\n")
+        self.repo.commit("a page")
+        self.repo.write("src/page.tsx", "<b>Export</b>\n")
+        self.assertIn('"Export all" is now "Export"  (not committed yet)', self.check(words="src")[1])
+
+    def test_history_that_was_cut_off_is_said(self):
+        import os
+        self.addCleanup(os.environ.pop, "GIT_COMMITTER_DATE", None)
+        os.environ["GIT_COMMITTER_DATE"] = "2020-01-01T12:00:00"
+        self.app(save="Keep draft", close="Close", out="Sign out")
+        self.repo.commit("long ago")
+        code, said = self.check("--since", "2021-01-01", "--all")
+        self.assertEqual(code, 0)
+        self.assertNotIn("or before", said)
+        self.assertIn('docs/a.md:3  "Save draft" was not found in the app since 2021-01-01', said)
+        self.assertIn("2 not found in it since 2021-01-01\n", said)
+        self.assertIn('looked no further back than "2021-01-01", so words that went away earlier are among those not found', said)
+
+    def test_since_a_day_before_the_first_commit_cuts_nothing_off(self):
+        self.assertIn("now or before", self.check("--since", "2001-01-01")[1])
+
+    def test_an_app_in_a_folder_of_a_larger_repository(self):
+        self.app("shop/words/en.json", save="Save draft")
+        self.repo.commit("a shop")
+        self.app("shop/words/en.json", save="Keep draft")
+        self.repo.commit("other words")
+        self.assertIn('"Save draft" is now "Keep draft"', self.repo.tool("docs", "--repo", "shop", "--words", "words/en.json")[1])
+
     def test_no_further_back_than_you_say(self):
         import os
         self.addCleanup(os.environ.pop, "GIT_COMMITTER_DATE", None)
@@ -158,7 +233,13 @@ class WhatItRefuses(WithARepo):
     def test_no_words(self):
         code, said = self.check(words="no-such.json")
         self.assertEqual(code, 2)
-        self.assertIn("no words in no-such.json", said)
+        self.assertIn("no words in no-such.json (it has to be in git)", said)
+
+    def test_outside_a_git_project(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as outside:
+            code, said = self.repo.tool("docs", "--repo", outside, "--words", "en.json")
+        self.assertEqual((code, said), (2, "still-there: %s is not in a git project\n" % outside))
 
     def test_words_it_cannot_read(self):
         self.repo.write("app/en.json", "{broken")

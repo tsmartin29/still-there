@@ -41,7 +41,7 @@ Bold is also used to stress a word, like **Never** in the example. A check that 
 | The manual | Markdown (`.md`, `.mdx`): bold. reStructuredText: bold, `:guilabel:` and `:menuselection:`. A menu path such as **Settings > Users** counts as two. Code blocks are skipped. |
 | The app's words | `.json`, `.arb`, `.po`, `.pot`, `.yml`, `.properties`, `.ini`, `.ftl`, Apple `.strings`, Android `.xml`, `.xliff`, `.resx`. Any other file is read as code: the texts in quotes and between tags. |
 
-Give `--words` more than once for more than one file or folder. A file with the app's words is better than a folder with all its code: it is quicker and finds less by chance. "Delete {count} files" in the app matches "Delete 3 files" in the manual.
+Give `--words` more than once for more than one file or folder. A file with the app's words is better than a folder with all its code: it is quicker and finds less by chance. With a large folder, `--since "1 year ago"` keeps it quick. "Delete {count} files" in the app matches "Delete 3 files" in the manual.
 
 When the manual lives in another repository: `python3 still_there.py ../manual --repo ../app --words i18n/en.json`.
 
@@ -64,7 +64,21 @@ What I did not find in December 2026 is one small tool that checks the words on 
 
 ## Tried on open projects
 
-PENDING
+On December 22, 2026, on the manuals of two well-known projects, each against the words of its own app:
+
+| | Quoted | In the app | Never the app's | Reported | Right | False alarm |
+|---|---|---|---|---|---|---|
+| Zulip, web app, one year back | 1,783 | 1,409 | 369 | 5 | 4 | 1 |
+| Immich, whole history | 104 | 52 | 50 | 2 | 1 | 1 |
+
+- Zulip renamed a section of its channel settings from "Subscription permissions" to "Subscription management" in July. Other help pages have the new name, one still has the old one.
+- In three places Zulip's help says to click **back to channels**. Since March the link says "Back".
+- Immich's guide says to select **Scan New Library Files**. The menu has said "Scan" since September 2024.
+- Both false alarms are words that the app once had and that mean something else on the page.
+
+A check without the history would have reported 426 places instead of 7, with the same five right ones among them.
+
+[Every one is listed](proof/open-projects.md) with its verdict and a link. The verdicts are those of an AI agent, Claude, that looked up each one. The rules were not changed after seeing these projects.
 
 ## Limits
 
@@ -79,4 +93,4 @@ PENDING
 python3 -m unittest discover -s tests
 ```
 
-44 tests, no packages needed. They run on Python 3.9, 3.12 and 3.15, and they run the example on this page too.
+45 tests, no packages needed. They run on Python 3.9, 3.12 and 3.15, and they run the example on this page too.

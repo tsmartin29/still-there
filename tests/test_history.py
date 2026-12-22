@@ -129,6 +129,15 @@ class Gone(WithARepo):
         self.repo.commit("move the words")
         self.assertIn('"Save draft" is now "Keep draft"  (%s ' % commit[:9], self.check(words="words.json")[1])
 
+    def test_no_further_back_than_you_say(self):
+        import os
+        self.addCleanup(os.environ.pop, "GIT_COMMITTER_DATE", None)
+        os.environ["GIT_COMMITTER_DATE"] = "2020-01-01T12:00:00"
+        self.app(save="Keep draft", close="Close", out="Sign out")
+        self.repo.commit("long ago")
+        self.assertEqual(self.check()[0], 1)
+        self.assertEqual(self.check("--since", "2021-01-01")[0], 0)
+
     def test_words_in_code(self):
         self.repo.write("src/page.tsx", "<button>Export all</button>\n")
         self.repo.write("docs/b.md", "Press **Export all**.\n")

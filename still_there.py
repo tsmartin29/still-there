@@ -153,10 +153,11 @@ def git(repo, *args):
     return run.stdout
 
 
-def used_to_say(repo, path):
+def used_to_say(repo, path, since=None):
     """{words: Gone} for everything a commit took out of this file (also under an older name) or folder, the last time it went away."""
     one_file = ["--follow"] if os.path.isfile(os.path.join(repo, path)) else []
-    log = git(repo, "log", "--format=%x01%H %cs %s", "-p", "-U0", "-M", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", *one_file, "--", path)
+    log = git(repo, "log", "--format=%x01%H %cs %s", "-p", "-U0", "-M", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", *one_file,
+              *(["--since=" + since] if since else []), "--", path)
     gone = {}
     for commit in log.split("\x01")[1:]:
         head, _, diff = commit.partition("\n")
@@ -187,7 +188,7 @@ def says_now(app, gone, words):
 
 # ---------------------------------------------------------------- the command
 
-def check(manuals, repo, words):
+def check(manuals, repo, words, since=None):
     """-> ([(quote, how, more)], files it could not read). how: there, capitals, gone, never."""
     strings, unread = [], []
     for path in words:
@@ -211,7 +212,7 @@ def check(manuals, repo, words):
             how, more = app.look(q.words)
             if how == "missing":
                 if gone is None:
-                    gone = {w: g for path in reversed(words) for w, g in used_to_say(repo, path).items()}
+                    gone = {w: g for path in reversed(words) for w, g in used_to_say(repo, path, since).items()}
                     before = App([(None, w) for w in gone])
                 own = before.find(q.words)
                 how, more = ("gone", (gone[own], says_now(app, gone, gone[own].now))) if own else ("never", None)
@@ -240,10 +241,11 @@ def main(argv=None):
     ask.add_argument("manual", nargs="+", help="Markdown or reStructuredText files, or folders with them")
     ask.add_argument("--words", action="append", required=True, metavar="PATH", help="a file or folder with the words the app shows, for example app/i18n/en.json (may be given more than once)")
     ask.add_argument("--repo", default=".", help="where the app is, when the manual lives somewhere else (default: here)")
+    ask.add_argument("--since", metavar="DATE", help='how far back to look for words that went away, for example "1 year ago" (default: the whole history)')
     ask.add_argument("--all", action="store_true", help="also list the words that differ in capitals, and those that were never the app's")
     given = ask.parse_args(argv)
     try:
-        got, unread = check(given.manual, given.repo, given.words)
+        got, unread = check(given.manual, given.repo, given.words, given.since)
         short = git(given.repo, "rev-parse", "--is-shallow-repository").strip() == "true"
     except GitError as e:
         print("still-there: %s" % e, file=sys.stderr)

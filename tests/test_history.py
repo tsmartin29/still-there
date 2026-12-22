@@ -23,7 +23,7 @@ class Gone(WithARepo):
     def test_nothing_is_gone(self):
         code, said = self.check()
         self.assertEqual(code, 0, said)
-        self.assertEqual(said, "still-there: 3 quoted, 2 in the app, 0 gone from it, 1 that never was the app's\n")
+        self.assertEqual(said, "still-there: 3 quoted, 2 in the app, 0 gone from it, 1 never the app's\n")
 
     def test_the_app_says_it_differently_now(self):
         self.app(save="Keep draft", close="Close", out="Sign out")
@@ -77,14 +77,14 @@ class Gone(WithARepo):
         self.repo.commit()
         code, said = self.check("--all")
         self.assertEqual(code, 0)
-        self.assertIn('docs/a.md:1  "Never" never was the app\'s', said)
+        self.assertIn('docs/a.md:1  "Never" was never one of the app\'s words', said)
         self.assertIn('docs/a.md:1  "Sign Out" is written "Sign out" in the app', said)
 
     def test_other_capitals_are_counted_but_only_listed_when_asked(self):
         self.repo.write("docs/a.md", "Press **Sign Out**.\n")
         self.repo.commit()
         code, said = self.check()
-        self.assertEqual((code, said), (0, "still-there: 1 quoted, 1 in the app (1 with other capitals), 0 gone from it, 0 that never was the app's\n"))
+        self.assertEqual((code, said), (0, "still-there: 1 quoted, 1 in the app (1 with other capitals), 0 gone from it, 0 never the app's\n"))
 
     def test_the_key_says_which_words_took_their_place(self):
         """Also when lines around it went away in the same commit, in a folder, with somebody's own git settings and an accent in the name."""

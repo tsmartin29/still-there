@@ -228,9 +228,9 @@ def show(got, everything):
         elif everything and how == "capitals":
             print('%s is written "%s" in the app' % (place, more))
         elif everything and how == "never":
-            print("%s never was the app's" % place)
+            print("%s was never one of the app's words" % place)
     n = {how: sum(h == how for _, h, _ in got) for how in ("there", "capitals", "gone", "never")}
-    print("still-there: %d quoted, %d in the app%s, %d gone from it, %d that never was the app's" % (
+    print("still-there: %d quoted, %d in the app%s, %d gone from it, %d never the app's" % (
         len(got), n["there"] + n["capitals"], " (%d with other capitals)" % n["capitals"] if n["capitals"] else "", n["gone"], n["never"]))
     return n["gone"]
 
@@ -240,7 +240,7 @@ def main(argv=None):
     ask.add_argument("manual", nargs="+", help="Markdown or reStructuredText files, or folders with them")
     ask.add_argument("--words", action="append", required=True, metavar="PATH", help="a file or folder with the words the app shows, for example app/i18n/en.json (may be given more than once)")
     ask.add_argument("--repo", default=".", help="where the app is, when the manual lives somewhere else (default: here)")
-    ask.add_argument("--all", action="store_true", help="also list the words that differ in capitals, and those that never were the app's")
+    ask.add_argument("--all", action="store_true", help="also list the words that differ in capitals, and those that were never the app's")
     given = ask.parse_args(argv)
     try:
         got, unread = check(given.manual, given.repo, given.words)

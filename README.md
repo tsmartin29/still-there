@@ -49,7 +49,7 @@ The last one is **Never**. Bold is also used to stress a word, and a check that 
 
 ## What the exit code means
 
-| | |
+| Code | Meaning |
 |---|---|
 | 0 | No quoted word has gone from the app. |
 | 1 | Some have. |
@@ -111,7 +111,7 @@ A check without the history would have reported 481 places instead of 9, with th
 
 [Every one is listed](proof/open-projects.md) with its verdict and a link. The verdicts are those of an AI agent, Claude, that looked up each one.
 
-These numbers are from a second try. After the first one, somebody who had never seen the tool found renamed words that it missed. The repairs were tested on small examples and checked on these same two projects, so it may do worse on a project it has never seen.
+These numbers are from a second try. After the first one, an AI agent that had never seen the tool found renamed words that it missed. The repairs were tested on small examples and checked on these same two projects, so it may do worse on a project it has never seen.
 
 ## Limits
 

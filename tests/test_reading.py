@@ -67,17 +67,32 @@ class WordsInTheApp(unittest.TestCase):
     def test_apple(self):
         self.assertEqual(self.words("Localizable.strings", '/* a */\n"save" = "Save draft";\nCameraUse = "Take a picture";\n'), ["Save draft", "Take a picture"])
 
+    def test_apple_as_a_property_list(self):
+        self.assertEqual(self.words("Localizable.strings", '<?xml version="1.0"?>\n<dict>\n<key>save</key>\n<string>Save draft</string>\n</dict>\n'), ["Save draft"])
+
     def test_yaml(self):
         self.assertEqual(self.words("en.yml", "en:\n  save: \"Save draft\"\n  close: Close\n  # no: No\n"), ["Close", "Save draft"])
 
     def test_yaml_texts_of_several_lines(self):
         for text in ("a: >-\n  Save this\n  draft\nb: Close\n", "a: |\n  Save this\n  draft\n\nb: Close\n", "a: Save this\n  draft\nb: Close\n", 'a: "Save this\n  draft"\nb: Close\n', "a:\n  Save this\n  draft\nb: Close\n",
-                     "a: >  # folded\n  Save this\n  draft\nb: 'Close'  # a key\n", '"a": Save this draft # on the start page\n"b" : Close\n', "- >-\n  Save this\n  draft\n- Close\n", "x:\n- a: Save this draft\n  b: Close\n",
+                     "a: >  # folded\n  Save this\n  draft\nb: 'Close'  # a key\n", '"a": Save this draft # on the start page\n"b" : Close\n', "- >-\n  Save this\n  draft\n- Close\n", "x: # keys\n  a: Save this draft\n  b: Close\n", "x:\n- a: Save this draft\n  b: Close\n",
                      "a: >-\r\n  Save this\r\n  draft\r\nb: Close\r\n"):
             with self.subTest(text=text):
                 self.assertEqual(self.words("en.yml", text), ["Close", "Save this draft"])
-        self.assertEqual(self.words("en.yml", "---\na: 'It''s done'\nb: Note: read this\nc: &x {d: e}\n# e: no\nf: >-\n  Dear: all\n  - you\ng: C# and F#\n"),
-                         ["C# and F#", "Dear: all - you", "It's done", "Note: read this"])
+        self.assertEqual(self.words("en.yml", "---\na: 'It''s done'\nb: Note: read this\n# e: no\nf: >-\n  Dear: all\n  - you\ng: C# and F#\nh: 'C:\\new'\n"),
+                         ["C# and F#", "C:new", "Dear: all - you", "It's done", "Note: read this"])
+
+    def test_yaml_on_one_line(self):
+        self.assertEqual(self.words("en.yml", "a: [Save draft, 'Close, now', \"Share\"]\nb: &x {c: Open it, d: [Print]}\ne: *x\nf: &y Undo\ng: !!str Redo\nh: [\n  Cut,\n  Copy  # it\n]\ni: Paste\n"),
+                         ["Close, now", "Copy", "Cut", "Open it", "Paste", "Print", "Redo", "Save draft", "Share", "Undo"])
+
+        self.assertEqual(self.words("en.yml", "a:\n- [\"Save #{it\"]\n- ['Close ]']\n- Share\nb: Print\n"), ["Close ]", "Print", "Save #{it", "Share"])
+
+    def test_letters_written_as_numbers(self):
+        for path, text in (("a.js", 'x = "Caf\\u00e9";'), ("a.js", 'x = "Caf\\u{e9}";'), ("a.js", 'x = "Caf\\xe9";'), ("a.strings", '"x" = "Caf\\U00e9";'), ("a.py", 'x = "Caf\\U000000e9"')):
+            with self.subTest(text=text):
+                self.assertIn("Caf\u00e9", self.words(path, text))
+        self.assertIn("Party \U0001f389", self.words("a.js", 'x = "Party \\ud83c\\udf89";'))
 
     def test_properties(self):
         self.assertEqual(self.words("app.properties", "save=Save draft\n# x=y\nclose : Close \\\n    all\n"), ["Close all", "Save draft"])

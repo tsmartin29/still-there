@@ -198,6 +198,14 @@ class Gone(WithARepo):
         self.assertIn('"Save draft" is now "Keep draft"', self.rename("en.po", entry % ("k.save", "Save draft") + entry % ("k.close", "Close"),
                                                                        entry % ("k.close", "Shut") + entry % ("k.save", "Keep draft")))
 
+    def test_signs_the_screen_cannot_show(self):
+        """Half of an emoji in the code, or an old console that knows no Greek. Neither may end in an error."""
+        import os
+        self.addCleanup(os.environ.pop, "PYTHONIOENCODING", None)
+        os.environ["PYTHONIOENCODING"] = "ascii"
+        said = self.rename("w.json", '["Save draft", "Share"]', '["Keep draft \\ud83c \u03b1", "Share"]')
+        self.assertIn('"Save draft" is now "Keep draft ? ?"', said)
+
     def test_a_key_that_every_entry_has(self):
         """Then the place in the file says what the new words are."""
         page = "- id: save\n  text: %s\n- id: share\n  text: Share\n"

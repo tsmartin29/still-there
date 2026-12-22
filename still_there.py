@@ -52,6 +52,8 @@ STRAIGHT = str.maketrans("‘’“”", "''\"\"")
 def plain(words):
     """The words alone: without tags, links, code marks and quotes around them, or the colon or dots after them."""
     words = html.unescape(re.sub(r"</?\w[^>]*>", "", words)).translate(STRAIGHT)
+    if re.search("[\ud800-\udfff]", words):                    # two halves of an emoji, or one that lost its other half
+        words = words.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
     words = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", words)
     words = re.sub(r"\s+", " ", words.replace("`", "").replace("\\", ""))
     return words.strip(" \"'“”‘’«»*_").rstrip(" :;,.…").rstrip("\"'“”‘’»*_")
@@ -92,6 +94,8 @@ def app_strings(path, text):
     if kind == ".ftl":                                         # a text goes on in the next line when that is further in
         text = re.sub(r"\n[ \t]+(?=[^\s.\[*}#])", " ", text)
     kind = SAME.get(kind, kind)
+    if kind == ".strings" and "<dict" in text[:5000]:          # Apple has two ways to write them
+        kind = ".xml"
     if kind == ".properties":                                  # and here when the line ends in a backslash
         text = re.sub(r"\\\r?\n[ \t]*", "", text)
     if kind == ".xml":
@@ -145,7 +149,7 @@ CLOSED = {'"': re.compile(r'"((?:\\.|[^"\\])*)"'), "'": re.compile(r"'((?:''|[^'
 
 
 def _yaml(text):
-    """The texts of a .yml file, each with its whole key. Enough of YAML for files with words: it skips anchors, and {a: b} on one line."""
+    """The texts of a .yml file, each with its whole key."""
     lines, above, n = text.splitlines(), [], 0                 # above: [(how far in, key)] of the lines this one belongs to
     while n < len(lines):
         dashes = re.match(r"\s*(?:-\s+)*", lines[n]).group(0)
@@ -162,21 +166,50 @@ def _yaml(text):
         elif "-" in dashes:
             far = dashes.rindex("-")
         else:
-            far = above[-1][0] if above else -1
-        block, quote = re.match(r"[|>][-+\d]*\s*(#.*)?$", words), CLOSED.get(words[:1])
-        if not words or not block and re.match(r"[\[{&*!%@`]", words):
+            far = above[-1][0] if above else far
+        words = re.sub(r"^(?:[&!]\S*\s+)+", "", words)          # a name or a type in front of it
+        block, quote, many = re.match(r"[|>][-+\d]*\s*(#.*)?$", words), CLOSED.get(words[:1]), words[:1] in ("[", "{")
+        if not words or words[0] in "#*%@`&!":
             continue
-        words = "" if block else words if quote else re.sub(r"\s+#.*$", "", words)
-        while n < len(lines) and (not lines[n].strip() or len(lines[n]) - len(lines[n].lstrip()) > far):
-            words += " " + lines[n].strip()                    # the text goes on as long as the lines are further in
+        words = "" if block else words if quote else _no_comment(words) if many else re.sub(r"\s+#.*$", "", words)
+        while n < len(lines) and (_open(words) if many else not lines[n].strip() or len(lines[n]) - len(lines[n].lstrip()) > far):
+            words += " " + (_no_comment(lines[n]) if many else lines[n]).strip()      # it goes on as long as the lines are further in
             n += 1
-        if quote and quote.match(words):
-            words = quote.match(words).group(1).replace("''", "'")
-        yield key, _unescape(words)
+        if many:                                               # [Save, Close] or {save: Save}
+            for part in re.findall(IN_QUOTES + r"|[^\[\]{},\"']+", words):
+                yield None, _inside(re.sub(r"^\s*[\w.\-]*:(\s+|$)", "", part).strip())
+        else:
+            yield key, _inside(words)
+
+
+IN_QUOTES = r"\"(?:\\.|[^\"\\])*\"|'(?:''|[^'])*'"
+
+
+def _no_comment(words):
+    m = re.search(r"(^|\s)#", re.sub(IN_QUOTES, lambda m: "x" * len(m.group(0)), words))
+    return words[:m.start()] if m else words
+
+
+def _open(words):
+    """Is a [ or { in it that no ] or } has closed?"""
+    signs = re.sub(IN_QUOTES, "", words)
+    return sum(map(signs.count, "[{")) > sum(map(signs.count, "]}"))
+
+
+def _inside(words):
+    """What a text of a .yml file says: only in "these" quotes a backslash has a meaning."""
+    m = CLOSED[words[0]].match(words) if words[:1] in CLOSED else None
+    return words if not m else _unescape(m.group(1)) if words[0] == '"' else m.group(1).replace("''", "'")
 
 
 def _unescape(words):
-    return re.sub(r"\\(u[0-9a-fA-F]{4}|.)", lambda m: chr(int(m.group(1)[1:], 16)) if len(m.group(1)) == 5 else {"n": " ", "t": "\t"}.get(m.group(1), m.group(1)), words)
+    """\\u00e9, \\u{e9}, \\xe9 and \\U000000e9 are one letter each."""
+    return re.sub(r"\\(?:u\{([0-9a-fA-F]{1,6})\}|U([0-9a-fA-F]{8})|[uU]([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(.))", _letter, words)
+
+
+def _letter(m):
+    number = next((g for g in m.groups()[:4] if g), None)
+    return {"n": " ", "t": "\t"}.get(m.group(5), m.group(5)) if number is None else chr(int(number, 16)) if int(number, 16) < 0x110000 else ""
 
 
 def _read_as(words):
@@ -463,4 +496,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for screen in (sys.stdout, sys.stderr):
+        screen.reconfigure(errors="replace")                   # a console that cannot show a letter gets a question mark
     sys.exit(main())

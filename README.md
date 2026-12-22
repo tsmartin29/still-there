@@ -64,6 +64,7 @@ The last one is **Never**. Bold is also used to stress a word, and a check that 
 Good to know:
 
 - Give `--words` once for each file or folder. Prefer the one file with all the app's words, when there is one. A folder full of code takes longer, and the words in it are not all on the screen.
+- When the app has several languages, name the file in the language of the manual. In a folder with all of them, a German file that also says "Export" would hide that the English word is gone.
 - `--since "1 year ago"` looks no further back than that, which helps with a large folder. The tool then says so, because older changes stay unseen.
 - "Delete {count} files" in the app matches "Delete 3 files" in the manual.
 - Capitals matter little: **Sign Out** for "Sign out" counts as in the app, and `--all` lists it. Straight and curly quotes are the same.
@@ -125,4 +126,4 @@ These numbers are from a second try. After the first one, somebody who had never
 python3 -m unittest discover -s tests
 ```
 
-76 tests, no packages needed. They run on Python 3.9, 3.12 and 3.15, and they run the example on this page too.
+80 tests, no packages needed. They run on Python 3.9, 3.12 and 3.15, and they run the example on this page too.

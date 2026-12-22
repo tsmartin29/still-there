@@ -36,14 +36,19 @@ def quoted(path, text):
     for at, words in sorted(found):
         for part in ARROWS.split(html.unescape(re.sub(r"</?\w[^>]*>", "", words))):
             part = plain(part)
-            if len(re.findall(r"[^\W\d_]", part)) > 1:         # a number or a sign is not a word
+            if _letters(part) > 1:                             # a number or a sign is not a word
                 out.append(Quote(path, text.count("\n", 0, at) + 1, part))
     return out
+
+
+def _letters(words):
+    return len(re.findall(r"[^\W\d_]", words))
 
 
 STRAIGHT = str.maketrans("‘’“”", "''\"\"")
 
 
+@functools.lru_cache(maxsize=200000)                          # the versions of a file have most of their words in common
 def plain(words):
     """The words alone: without tags, links, code marks and quotes around them, or the colon or dots after them."""
     words = html.unescape(re.sub(r"</?\w[^>]*>", "", words)).translate(STRAIGHT)
@@ -76,8 +81,8 @@ LINES = {                                                      # how the files w
     ".xml": re.compile(r"<(?:string|item|source|value)\b(?:[^>]*?name=\"([^\"]*)\")?[^>]*>(.*?)</(?:string|item|source|value)>", re.S),
 }
 SAME = {".arb": ".json", ".yaml": ".yml", ".ini": ".properties", ".ftl": ".properties", ".xlf": ".xml", ".xliff": ".xml", ".resx": ".xml", ".pot": ".po"}
-CODE = re.compile(r"\"((?:\\.|[^\"\\\n])+)\"|'((?:\\.|[^'\\\n])+)'|`([^`]+)`"                   # texts in quotes,
-                  r"|(?<=>)([^<>{}]*[^\s<>{}][^<>{}]*)(?=[<{])|(?<=\})([^<>{}]*[^\s<>{}][^<>{}]*)(?=<)")    # between tags, and between a tag and a {value}
+QUOTED = re.compile(r"\"((?:\\.|[^\"\\\n])*)\"|'((?:\\.|[^'\\\n])*)'|`([^`]*)`")
+TAGGED = re.compile(r"(?<=>)([^<>{}]*[^\s<>{}][^<>{}]*)(?=[<{])|(?<=\})([^<>{}]*[^\s<>{}][^<>{}]*)(?=<)")      # between tags, or a tag and a {value}
 
 
 def app_strings(path, text):
@@ -93,8 +98,20 @@ def app_strings(path, text):
     elif kind in LINES:
         found = [(k or None, _unescape(w)) for k, w in LINES[kind].findall(text)]
     else:
-        found = [(None, _unescape(next(g for g in m.groups() if g))) for m in CODE.finditer(text)]
+        found = [(None, _unescape(w)) for _, w in sorted(_code(text))]
     return [(k, w) for k, w in ((k, plain(w)) for k, w in found) if w]
+
+
+def _code(text, at=0):
+    """[(where, text)] for all that stands in quotes, also in quotes inside quotes, and between tags"""
+    for m in QUOTED.finditer(text):
+        words = m.group(0)[1:-1]
+        yield at + m.start(), words
+        if re.search(r"[\"'`]", words):
+            yield from _code(words, at + m.start() + 1)
+    for m in TAGGED.finditer(text):
+        if m.end() - m.start() < 400:                          # more than that is code
+            yield at + m.start(), next(g for g in m.groups() if g)
 
 
 def _leaves(node, key=""):
@@ -142,8 +159,8 @@ class App:
         self.gaps = []
         for words in sorted(w for w in self.exact if GAP.search(w)):
             parts = [p.strip() for p in GAP.split(words)]
-            if len(re.findall(r"[^\W\d_]", "".join(parts))) > 1:
-                self.gaps.append((max(parts, key=len), re.compile(r"\s*(?:.+?)?\s*".join(map(re.escape, parts))), words))
+            if _letters("".join(parts)) > 1:
+                self.gaps.append((_letters("".join(parts)), max(parts, key=len), re.compile(r"\s*(?:.+?)?\s*".join(map(re.escape, parts))), words))
         self.known = {}
 
     def look(self, words):
@@ -154,7 +171,8 @@ class App:
         """The app's own string that says this, or None."""
         if words not in self.known:
             self.known[words] = words if words in self.exact else next(
-                (own for part, pattern, own in self.gaps if part in words and pattern.fullmatch(words)), None)
+                (own for letters, part, pattern, own in self.gaps
+                 if part in words and 2 * letters >= _letters(words) and pattern.fullmatch(words)), None)      # the gap takes a name, not a sentence
         return self.known[words]
 
 

@@ -24,7 +24,7 @@ class TheExample(unittest.TestCase):
         repo.write("docs/share.md", re.search(r"^```markdown\n(.*?)^```", self.readme, re.S | re.M).group(1))
         words("start", "2026-10-01", save="Save draft", export="Export all", share="Share", out="Sign out")
         words("One export is enough", "2026-10-14", save="Save draft", share="Share", out="Sign out")
-        words("Say what the key does", "2026-11-02", save="Keep draft", share="Share", out="Sign out")
+        words("Say what the key does", "2026-11-02", **json.loads(re.search(r"^```json\n(.*?)^```", self.readme, re.S | re.M).group(1)))
         code, said = repo.tool("docs", "--words", "app/i18n/en.json")
         self.assertEqual(code, 1)
         command, _, shown = re.search(r"^```\n(\$ python3 still_there.py .*?)^```", self.readme, re.S | re.M).group(1).partition("\n")

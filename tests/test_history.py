@@ -159,6 +159,17 @@ class Gone(WithARepo):
         self.assertIn('"Two" is now "Zwei"', self.rename("w.json", '{"a": {"title": "One"}, "b": {"title": "Two"}}', '{"a": {"title": "One"}, "b": {"title": "Zwei"}}', "Two"))
         self.assertIn('"Two" is now "Zwei"', self.rename("w.yml", "a:\n  title: One\nb:\n  title: Two\n", "a:\n  title: One\nb:\n  title: Zwei\n", "Two"))
 
+    def test_the_key_counts_and_not_the_place(self):
+        """Other lines came in before it, or the order changed."""
+        self.assertIn('"Two" is now "Zwei"', self.rename("w.yml", "a: One\nb: Two\n", "new:\n  x: Y\na: One\nb: Zwei\n", "Two"))
+        entry = 'msgid "%s"\nmsgstr "%s"\n\n'
+        self.assertIn('"Save draft" is now "Keep draft"', self.rename("en.po", entry % ("k.save", "Save draft") + entry % ("k.close", "Close"),
+                                                                       entry % ("k.close", "Shut") + entry % ("k.save", "Keep draft")))
+
+    def test_a_key_that_stands_there_twice_says_nothing(self):
+        said = self.rename("w.ini", "[a]\ntitle = One\n[b]\ntitle = Two\n", "[a]\ntitle = One\n[b]\ntitle = Zwei\n[c]\ntitle = Three\n", "Two")
+        self.assertIn('"Two" is gone', said)
+
     def test_a_curly_apostrophe_is_an_apostrophe(self):
         self.app(save="Don't save")
         self.repo.write("docs/a.md", "Press **Don\u2019t save**.\n")
@@ -203,6 +214,9 @@ class Gone(WithARepo):
         self.app("shop/words/en.json", save="Keep draft")
         self.repo.commit("other words")
         self.assertIn('"Save draft" is now "Keep draft"', self.repo.tool("docs", "--repo", "shop", "--words", "words/en.json")[1])
+        self.app("shop/words/en.json", save="Store")
+        self.repo.write("docs/a.md", "Press **Keep draft**.\n")
+        self.assertIn('"Keep draft" is now "Store"  (not committed yet)', self.repo.tool("docs", "--repo", "shop", "--words", "words/en.json")[1])
 
     def test_no_further_back_than_you_say(self):
         import os

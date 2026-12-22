@@ -80,6 +80,16 @@ class WordsInTheApp(unittest.TestCase):
             self.assertIn(word, got)
 
 
+    def test_code_hides_no_text_behind_another(self):
+        for path, text in (("a.ts", 'const big = xs.filter(x => x > 1);\nconst t = $t({defaultMessage: "New task"});\nif (big) { go(); }\n'),
+                           ("a.hbs", '<input class="x" placeholder="{{t \'New task\'}}" />\n'),
+                           ("b.hbs", '<i aria-label="{{#if a}}{{t \'Old\' }}{{else}}{{t \'New task\' }}{{/if}}"></i>\n'),
+                           ("b.ts", "// don't show \"New task\" when it's full\n"),
+                           ("c.ts", "const s = `${a} ${t('New task')}`;\n"), ("d.ts", 'show("", "New task");\n')):
+            with self.subTest(path=path, text=text):
+                self.assertIn("New task", self.words(path, text))
+
+
 class IsItThere(unittest.TestCase):
     def setUp(self):
         words = ["Save draft", "Sign out", "Delete {count} files", "Hello %s", "{n, plural, one {# photo} other {# photos}}", "Close <b>all</b>"]
@@ -97,6 +107,11 @@ class IsItThere(unittest.TestCase):
         for words in ("Keep draft", "Save", "Delete"):
             with self.subTest(words=words):
                 self.assertEqual(self.app.look(words), ("missing", None))
+
+    def test_a_gap_does_not_swallow_a_whole_sentence(self):
+        app = tool.App([("a", "{name} message")])
+        self.assertEqual(app.look("Ann's message"), ("there", None))
+        self.assertEqual(app.look("Edit message or view original message"), ("missing", None))
 
     def test_a_string_that_is_only_a_gap_matches_nothing(self):
         self.assertEqual(tool.App([("a", "{name}"), ("b", "%s: %s")]).look("Anything"), ("missing", None))

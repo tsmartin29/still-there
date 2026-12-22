@@ -53,13 +53,13 @@ The last one is **Never**. Bold is also used to stress a word, and a check that 
 |---|---|
 | 0 | No quoted word has gone from the app. |
 | 1 | Some have. |
-| 2 | The tool could not look: no manual, no words, a file it could not read, or a copy of the project without its history. |
+| 2 | The tool could not look: no manual, no words, a file it could not read, or a copy of the project without its history. Also when not one quoted word is in the app: then `--words` may name the wrong file. |
 
 ## What it reads
 
 **In the manual:** what is bold in Markdown (`.md`, `.mdx`) and reStructuredText, and `:guilabel:` and `:menuselection:` in the latter. A menu path such as **Settings > Users** counts as two. Code blocks are skipped.
 
-**In the app:** `.json`, `.arb`, `.po`, `.pot`, `.yml`, `.properties`, `.ini`, `.ftl`, Apple `.strings`, Android `.xml`, `.xliff` and `.resx`. Any other file is read as code: the texts in quotes and between tags.
+**In the app:** `.json`, `.arb`, `.po`, `.pot`, `.yml`, `.properties`, `.ini`, `.ftl`, Apple `.strings`, Android `.xml`, `.xliff` and `.resx`. Any other file is read as code: the texts in quotes and between tags. Files may be in UTF-8 or UTF-16.
 
 Good to know:
 
@@ -67,6 +67,8 @@ Good to know:
 - `--since "1 year ago"` looks no further back than that, which helps with a large folder. The tool then says so, because older changes stay unseen.
 - "Delete {count} files" in the app matches "Delete 3 files" in the manual.
 - Capitals matter little: **Sign Out** for "Sign out" counts as in the app, and `--all` lists it. Straight and curly quotes are the same.
+- Marks for shortcut letters do not matter: "&Save draft" and "_Save draft" in the app are "Save draft" in the manual.
+- It follows words into the file or folder where they were before.
 - A change you have not committed yet is reported too, as "not committed yet".
 - When the manual lives in another repository: `python3 still_there.py ../manual --repo ../app --words i18n/en.json`.
 
@@ -108,7 +110,7 @@ A check without the history would have reported 481 places instead of 9, with th
 
 [Every one is listed](proof/open-projects.md) with its verdict and a link. The verdicts are those of an AI agent, Claude, that looked up each one.
 
-These numbers are from a second try. After the first one, somebody who had never seen the tool found renamed words that it missed. The repair was tested on small examples and checked on these same two projects, so it may do worse on a project it has never seen.
+These numbers are from a second try. After the first one, somebody who had never seen the tool found renamed words that it missed. The repairs were tested on small examples and checked on these same two projects, so it may do worse on a project it has never seen.
 
 ## Limits
 
@@ -123,4 +125,4 @@ These numbers are from a second try. After the first one, somebody who had never
 python3 -m unittest discover -s tests
 ```
 
-60 tests, no packages needed. They run on Python 3.9, 3.12 and 3.15, and they run the example on this page too.
+76 tests, no packages needed. They run on Python 3.9, 3.12 and 3.15, and they run the example on this page too.

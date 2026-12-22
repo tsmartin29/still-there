@@ -30,6 +30,10 @@ class Repo:
         with open(full, "w", encoding="utf-8") as f:
             f.write(text)
 
+    def write_bytes(self, path, data):
+        with open(os.path.join(self.dir, path), "wb") as f:
+            f.write(data)
+
     def commit(self, message="work"):
         self.git("add", "-A")
         self.git("commit", "-q", "--allow-empty", "-m", message)

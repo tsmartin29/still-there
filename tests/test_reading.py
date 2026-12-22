@@ -59,19 +59,41 @@ class WordsInTheApp(unittest.TestCase):
 
     def test_gettext(self):
         text = '#: a.c:3\nmsgid "&Save draft"\nmsgstr ""\n\nmsgid ""\n"A long "\n"line"\nmsgstr "x"\nmsgid "File"\nmsgid_plural "Files"\n'
-        self.assertEqual(self.words("app.pot", text), ["A long line", "File", "Files", "Save draft", "x"])
+        self.assertEqual(self.words("app.pot", text), ["&Save draft", "A long line", "File", "Files", "x"])
 
     def test_android(self):
         self.assertEqual(self.words("strings.xml", '<resources>\n<string name="save">Save draft</string>\n</resources>'), ["Save draft"])
 
     def test_apple(self):
-        self.assertEqual(self.words("Localizable.strings", '/* a */\n"save" = "Save draft";\n'), ["Save draft"])
+        self.assertEqual(self.words("Localizable.strings", '/* a */\n"save" = "Save draft";\nCameraUse = "Take a picture";\n'), ["Save draft", "Take a picture"])
 
     def test_yaml(self):
         self.assertEqual(self.words("en.yml", "en:\n  save: \"Save draft\"\n  close: Close\n  # no: No\n"), ["Close", "Save draft"])
 
+    def test_yaml_texts_of_several_lines(self):
+        for text in ("a: >-\n  Save this\n  draft\nb: Close\n", "a: |\n  Save this\n  draft\n\nb: Close\n", "a: Save this\n  draft\nb: Close\n", 'a: "Save this\n  draft"\nb: Close\n', "a:\n  Save this\n  draft\nb: Close\n",
+                     "a: >  # folded\n  Save this\n  draft\nb: 'Close'  # a key\n", '"a": Save this draft # on the start page\n"b" : Close\n', "- >-\n  Save this\n  draft\n- Close\n", "x:\n- a: Save this draft\n  b: Close\n",
+                     "a: >-\r\n  Save this\r\n  draft\r\nb: Close\r\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.words("en.yml", text), ["Close", "Save this draft"])
+        self.assertEqual(self.words("en.yml", "---\na: 'It''s done'\nb: Note: read this\nc: &x {d: e}\n# e: no\nf: >-\n  Dear: all\n  - you\ng: C# and F#\n"),
+                         ["C# and F#", "Dear: all - you", "It's done", "Note: read this"])
+
     def test_properties(self):
-        self.assertEqual(self.words("app.properties", "save=Save draft\n# x=y\n"), ["Save draft"])
+        self.assertEqual(self.words("app.properties", "save=Save draft\n# x=y\nclose : Close \\\n    all\n"), ["Close all", "Save draft"])
+
+    def test_fluent(self):
+        self.assertEqual(self.words("app.ftl", "save =\n    Save this\n    draft\n# no = No\nclose = Close\n    .title = Close it\n"), ["Close", "Close it", "Save this draft"])
+
+    def test_both_sides_of_a_translation(self):
+        self.assertEqual(self.words("de.xliff", "<trans-unit id='a'><source>Save</source><target>Sichern</target></trans-unit>"), ["Save", "Sichern"])
+        self.assertEqual(self.words("a.xml", '<string name="a"><![CDATA[Save <b>draft</b>]]></string>'), ["Save draft"])
+
+    def test_a_shortcut_after_the_words(self):
+        for path, text in (("menu.rc", 'MENUITEM "&Save draft\\tCtrl+S", 7\n'), ("a.properties", "save=&Save draft\\tCtrl+S\n"), ("a.json", '["&Save draft\\tF5"]')):
+            with self.subTest(path=path):
+                self.assertEqual([w for w in self.words(path, text)], ["&Save draft"])
+        self.assertEqual(self.words("a.json", '["Name\\tCity"]'), ["Name City"])
 
     def test_code(self):
         text = "const a = t('Save draft');\nreturn <button title=\"Close it\">Close <b>all</b></button>;\n"
@@ -102,6 +124,17 @@ class IsItThere(unittest.TestCase):
 
     def test_only_the_capitals_differ(self):
         self.assertEqual(self.app.look("Sign Out"), ("capitals", "Sign out"))
+        self.assertEqual(tool.App([("a", "S&ign out")]).look("Sign Out"), ("capitals", "Sign out"))
+
+    def test_letters_that_are_marked_as_a_shortcut(self):
+        """Windows and Qt write &Save, GTK writes _Save, VS Code writes &&Save. With Chinese or Japanese words the letter comes after them."""
+        for own in ("&Save draft", "S&ave draft", "&&Save draft", "_Save draft", "Save _draft", "Save draft(&S)", "Save draft (_S)"):
+            with self.subTest(own=own):
+                self.assertEqual(tool.App([("a", own)]).look("Save draft"), ("there", None))
+        app = tool.App([(None, w) for w in ("R&D", "Q&&A Settin&gs", "max_size", "&Delete {n} files")])
+        for words in ("R&D", "Q&A Settings", "max_size", "Delete 3 files"):
+            with self.subTest(words=words):
+                self.assertEqual(app.look(words), ("there", None))
 
     def test_not_there(self):
         for words in ("Keep draft", "Save", "Delete"):

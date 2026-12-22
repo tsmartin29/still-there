@@ -76,19 +76,26 @@ def manual(paths):
 
 STRING = r'"((?:\\.|[^"\\])*)"'
 LINES = {                                                      # how the files with an app's words look: (key, words)
-    ".strings": re.compile(r"^\s*%s\s*=\s*%s\s*;" % (STRING, STRING), re.M),
-    ".properties": re.compile(r"^\s*([\w.\-]+)\s*=\s*([^\n]+)$", re.M),
-    ".xml": re.compile(r"<(?:string|item|source|value)\b(?:[^>]*?name=\"([^\"]*)\")?[^>]*>(.*?)</(?:string|item|source|value)>", re.S),
+    ".strings": re.compile(r"^\s*(?:%s|[\w.\-]+)\s*=\s*%s\s*;" % (STRING, STRING), re.M),
+    ".properties": re.compile(r"^\s*([\w.\-]+)\s*[=:]\s*([^\n]+)$", re.M),
+    ".xml": re.compile(r"<(?:string|item|source|target|value)\b(?:[^>]*?name=\"([^\"]*)\")?[^>]*>(.*?)</(?:string|item|source|target|value)>", re.S),
 }
 SAME = {".arb": ".json", ".yaml": ".yml", ".ini": ".properties", ".ftl": ".properties", ".xlf": ".xml", ".xliff": ".xml", ".resx": ".xml", ".pot": ".po"}
 QUOTED = re.compile(r"\"((?:\\.|[^\"\\\n])*)\"|'((?:\\.|[^'\\\n])*)'|`([^`]*)`")
+KEYS_AFTER = re.compile(r"\t\s*(?:Ctrl|Control|Alt|Shift|Cmd|Command|Meta|Option|Win|F\d|Del|Ins|Enter|Esc|[\u2318\u2325\u21e7\u2303]).*$", re.I | re.S)       # Save draft, a tab, Ctrl+S
 TAGGED = re.compile(r"(?<=>)([^<>{}]*[^\s<>{}][^<>{}]*)(?=[<{])|(?<=\})([^<>{}]*[^\s<>{}][^<>{}]*)(?=<)")      # between tags, or a tag and a {value}
 
 
 def app_strings(path, text):
     """[(key or None, words)] of a file with the app's words. Raises ValueError when it is a broken one."""
     kind = os.path.splitext(path)[1].lower()
+    if kind == ".ftl":                                         # a text goes on in the next line when that is further in
+        text = re.sub(r"\n[ \t]+(?=[^\s.\[*}#])", " ", text)
     kind = SAME.get(kind, kind)
+    if kind == ".properties":                                  # and here when the line ends in a backslash
+        text = re.sub(r"\\\r?\n[ \t]*", "", text)
+    if kind == ".xml":
+        text = re.sub(r"<!\[CDATA\[(.*?)\]\]>", r"\1", text, flags=re.S)
     if kind == ".json":
         found = _leaves(json.loads(text))
     elif kind == ".po":
@@ -99,7 +106,7 @@ def app_strings(path, text):
         found = [(k or None, _unescape(w)) for k, w in LINES[kind].findall(text)]
     else:
         found = [(None, _unescape(w)) for _, w in sorted(_code(text))]
-    return [(k, w) for k, w in ((k, plain(w)) for k, w in found) if w]
+    return [(k, w) for k, w in ((k, plain(KEYS_AFTER.sub("", w) if "\t" in w else w)) for k, w in found) if w]
 
 
 def _code(text, at=0):
@@ -126,25 +133,58 @@ def _gettext(text):
     """The texts of a .po or .pot file. The msgid is the English text in most projects and only a key in others, so both sides count."""
     key = ""
     for what, words in re.findall(r"^(msgid|msgid_plural|msgstr(?:\[\d+\])?)\s+((?:\"(?:\\.|[^\"\\])*\"\s*)+)", text, re.M):
-        words = _no_accelerator(_unescape("".join(re.findall(STRING, words))))
+        words = _unescape("".join(re.findall(STRING, words)))
         if what == "msgid":
             key = words
         if key:                                                # without one it is the head of the file
             yield None if what.startswith("msgid") else "%s %s" % (key, what), words
 
 
+YAML_KEY = re.compile(r"(\"(?:\\.|[^\"\\])*\"|'(?:''|[^'])*'|[^\s#\"'\[{|>&*!][^\n]*?)\s*:(?:\s+(.*))?$")
+CLOSED = {'"': re.compile(r'"((?:\\.|[^"\\])*)"'), "'": re.compile(r"'((?:''|[^'])*)'(?!')")}
+
+
 def _yaml(text):
-    above = []                                                 # [(how far in, key)] of the lines this one belongs to
-    for indent, key, words in re.findall(r"^([ \t]*)([\w.\-]+):(?:[ \t]+([^\n]*?))?[ \t]*$", text, re.M):
-        while above and above[-1][0] >= len(indent):
+    """The texts of a .yml file, each with its whole key. Enough of YAML for files with words: it skips anchors, and {a: b} on one line."""
+    lines, above, n = text.splitlines(), [], 0                 # above: [(how far in, key)] of the lines this one belongs to
+    while n < len(lines):
+        dashes = re.match(r"\s*(?:-\s+)*", lines[n]).group(0)
+        far, words = len(dashes), lines[n][len(dashes):].rstrip()
+        n += 1
+        if not words or words[0] == "#" or words in ("---", "...", "-"):
+            continue
+        while above and above[-1][0] >= far:
             above.pop()
-        above.append((len(indent), key))
-        if words and not re.match(r"[#&*|>\[{]", words):
-            yield ".".join(k for _, k in above), _unescape(re.sub(r"^([\"'])(.*)\1$", r"\2", words))
+        key, m = ".".join(k for _, k in above) if "-" not in dashes else None, YAML_KEY.match(words)
+        if m:
+            above.append((far, m.group(1)))
+            key, words = ".".join(k for _, k in above), (m.group(2) or "").strip()
+        elif "-" in dashes:
+            far = dashes.rindex("-")
+        else:
+            far = above[-1][0] if above else -1
+        block, quote = re.match(r"[|>][-+\d]*\s*(#.*)?$", words), CLOSED.get(words[:1])
+        if not words or not block and re.match(r"[\[{&*!%@`]", words):
+            continue
+        words = "" if block else words if quote else re.sub(r"\s+#.*$", "", words)
+        while n < len(lines) and (not lines[n].strip() or len(lines[n]) - len(lines[n].lstrip()) > far):
+            words += " " + lines[n].strip()                    # the text goes on as long as the lines are further in
+            n += 1
+        if quote and quote.match(words):
+            words = quote.match(words).group(1).replace("''", "'")
+        yield key, _unescape(words)
 
 
 def _unescape(words):
-    return re.sub(r"\\(u[0-9a-fA-F]{4}|.)", lambda m: chr(int(m.group(1)[1:], 16)) if len(m.group(1)) == 5 else {"n": " ", "t": " "}.get(m.group(1), m.group(1)), words)
+    return re.sub(r"\\(u[0-9a-fA-F]{4}|.)", lambda m: chr(int(m.group(1)[1:], 16)) if len(m.group(1)) == 5 else {"n": " ", "t": "\t"}.get(m.group(1), m.group(1)), words)
+
+
+def _read_as(words):
+    """[as it is written, and without the marks for shortcut letters: &Save or S&hare, &&File, _Save]. R&&D is read R&D."""
+    if "&" not in words and "_" not in words:
+        return [words]
+    bare = re.sub(r"\s*\([&_]\w\)", "", words)                 # with Chinese or Japanese words the letter comes after them
+    return [words] + [w.strip() for w in (re.sub(r"&(&|(?=\w))", r"\1", bare), re.sub(r"&+(?=\w)", "", bare), re.sub(r"_(?=[^\W_])", "", bare))]
 
 
 GAP = re.compile(r"\$?\{(?:[^{}]|\{[^{}]*\})*\}\}?|%(?:\d+\$)?(?:\(\w+\))?[sd@]")
@@ -154,23 +194,31 @@ class App:
     """What the app says: finds words in it, also where the app puts a name or a number into them."""
 
     def __init__(self, strings):
-        self.exact = {w for _, w in strings}
+        self.exact = {w: w for _, w in strings}                # how it is read: how it is written
+        for own in sorted(self.exact):
+            for words in _read_as(own):
+                self.exact.setdefault(words, own)
         self.lower = {w.lower(): w for w in sorted(self.exact)}
         self.gaps = []
         for words in sorted(w for w in self.exact if GAP.search(w)):
             parts = [p.strip() for p in GAP.split(words)]
             if _letters("".join(parts)) > 1:
-                self.gaps.append((_letters("".join(parts)), max(parts, key=len), re.compile(r"\s*(?:.+?)?\s*".join(map(re.escape, parts))), words))
+                self.gaps.append((_letters("".join(parts)), max(parts, key=len), re.compile(r"\s*(?:.+?)?\s*".join(map(re.escape, parts))), self.exact[words]))
         self.known = {}
 
     def look(self, words):
         """-> ("there", None), ("capitals", how the app writes it) or ("missing", None)"""
         return ("there", None) if self.find(words) else ("capitals", self.lower[words.lower()]) if words.lower() in self.lower else ("missing", None)
 
+    def with_other_capitals(self, words):
+        """The app's own string that says this with other capitals, or None. A single word without any capital is mostly a name in the code, not a text."""
+        found = self.lower.get(words.lower())
+        return self.exact[found] if found and (found != found.lower() or " " in found) else None
+
     def find(self, words):
         """The app's own string that says this, or None."""
         if words not in self.known:
-            self.known[words] = words if words in self.exact else next(
+            self.known[words] = self.exact[words] if words in self.exact else next(
                 (own for letters, part, pattern, own in self.gaps
                  if part in words and 2 * letters >= _letters(words) and pattern.fullmatch(words)), None)      # the gap takes a name, not a sentence
         return self.known[words]
@@ -182,8 +230,8 @@ class GitError(Exception):
     pass
 
 
-def git(repo, *args):
-    run = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=repo, capture_output=True, encoding="utf-8", errors="replace")
+def git(repo, *args, read=None):
+    run = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=repo, capture_output=True, encoding="utf-8", errors="replace", input=read)
     if run.returncode:
         raise GitError(run.stderr.strip() or "git %s failed" % args[0])
     return run.stdout
@@ -205,15 +253,42 @@ def used_to_say(repo, path, since=None):
     return gone
 
 
+LOG = ("--format=%x01%H %ct %cs %s", "--raw", "--no-abbrev", "-M")
+
+
 def _steps(repo, path, since):
     """[(when, name before, blob before, name after, blob after)] for every file a commit changed, the newest first"""
-    one_file = ["--follow"] if os.path.isfile(os.path.join(repo, path)) else []
-    log = git(repo, "log", "--format=%x01%H %cs %s", "--raw", "--no-abbrev", "-M", *one_file, *(["--since=" + since] if since else []), "--", path)
-    for commit in log.split("\x01")[1:]:
-        head, _, files = commit.partition("\n")
+    limit = ["--since=" + since] if since else []
+    if os.path.isfile(os.path.join(repo, path)):
+        return [step for _, _, step in _changes(git(repo, "log", *LOG, *limit, "--follow", "--", path))]
+    todo, found, moves = [("HEAD", [path])], [], 0
+    while todo:
+        tip, paths = todo.pop()
+        part = list(_changes(git(repo, "log", *LOG, *limit, tip, "--", *paths)))
+        found += part
+        new = {(commit, step[3]) for _, commit, step in part if not step[2].strip("0")}      # a new file may have come from another folder
+        older = {}
+        if new:
+            for at, commit, step in _changes(git(repo, "diff-tree", "--stdin", "-r", "--diff-filter=R", *LOG, read="\n".join(sorted({c for c, _ in new})) + "\n")):
+                if (commit, step[3]) in new:
+                    found.append((at, commit, step))
+                    older.setdefault(commit, []).append(":/" + step[1])
+        for commit, names in older.items():
+            moves += 1
+            todo += [(commit + "~1", names[n:n + 300]) for n in range(0, len(names), 300)]
+    if moves:
+        found.sort(key=lambda change: -change[0])
+    return [step for _, _, step in found]
+
+
+def _changes(log):
+    """[(time, commit, step)] out of what git prints with LOG"""
+    for entry in log.split("\x01")[1:]:
+        head, _, files = entry.partition("\n")
+        commit, at, rest = head.split(" ", 2)
         for old, new, names in re.findall(r"^:\d+ \d+ (\w+) (\w+) \w+\t([^\n]+)$", files, re.M):
             names = names.split("\t")
-            yield "%s %s" % (head[:9], head[41:].strip()[:81]), names[0], old, names[-1], new
+            yield int(at), commit, ("%s %s" % (commit[:9], rest.strip()[:81]), names[0], old, names[-1], new)
 
 
 @contextlib.contextmanager
@@ -226,17 +301,28 @@ def _files_as_they_were(repo):
             pipe.stdin.write(blob.encode() + b"\n")
             pipe.stdin.flush()
             head = pipe.stdout.readline().split()
-            return "" if head[-1] == b"missing" else pipe.stdout.read(int(head[-1]) + 1).decode("utf-8", "replace")
+            return "" if head[-1] == b"missing" else _decoded(pipe.stdout.read(int(head[-1]) + 1)[:-1])
         yield read
         pipe.stdin.close()
 
 
 def _on_disk(repo, name):
     try:
-        with open(os.path.join(repo, name), encoding="utf-8", errors="replace") as f:
-            return f.read()
+        with open(os.path.join(repo, name), "rb") as f:
+            return _decoded(f.read())
     except FileNotFoundError:
         return ""
+
+
+def _decoded(data):
+    """UTF-8, or what older programs write: UTF-16 (Apple's genstrings, Windows), or one byte for each letter (Java)."""
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", "replace")
+    for first, encoding in ((0, "utf-16-be"), (1, "utf-16-le")):
+        if data[first:200:2].count(0) > len(data[:200]) / 4:   # every other byte is a zero
+            return data.decode(encoding, "replace")
+    text = data.decode("utf-8-sig", "replace")
+    return text if "\ufffd" not in text or re.search(r"[^\x00-\x7f\ufffd]", text) else data.decode("cp1252", "replace")
 
 
 def _readable(name, text):
@@ -249,12 +335,13 @@ def _readable(name, text):
 
 def _went(before, after):
     """[(words, what stands in their place or None)] for all that is in the one version and not in the other"""
-    left, old, new = {w for _, w in after}, dict(before), dict(after)
-    lost = [(k, w) for k, w in before if w not in left]
-    if not lost:
+    left = {w for _, w in after}
+    if left.issuperset(w for _, w in before):
         return []
-    twice = {k for pairs in (before, after) for k in _more_than_once(k for k, _ in pairs)}
-    out = [(w, new.get(k) if k not in twice and old.get(k) == w else None) for k, w in lost if k]
+    twice = {k for pairs in (before, after) for k in _more_than_once(k for k, _ in pairs)}      # such a key says nothing
+    before, after = ([(None if k in twice else k, w) for k, w in pairs] for pairs in (before, after))
+    lost, new = [(k, w) for k, w in before if w not in left], dict(after)
+    out = [(w, new.get(k)) for k, w in lost if k]
     if len(out) < len(lost):                                   # texts without a key: what stands in the same spot
         a, b = [w for k, w in before if not k], [w for k, w in after if not k]
         for how, i, j, m, n in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
@@ -297,28 +384,37 @@ def check(manuals, repo, words, since=None):
         files = [f for f in git(repo, "ls-files", "-z", "--", path).split("\0") if f and os.path.isfile(os.path.join(repo, f))]
         if not files:
             raise GitError("no words in %s (it has to be in git)" % path)
+        had = len(strings) + len(unread)
         for f in files:
             try:
                 strings += app_strings(f, _on_disk(repo, f))
             except ValueError:
                 unread.append(f)
+        if len(strings) + len(unread) == had:
+            raise GitError("found no words in %s. Is it the right file, and one of the kinds it can read?" % path)
     pages = [p for m in manuals for p in manual([m])]
     if not pages:
         raise GitError("no manual in %s" % ", ".join(manuals))
     app, out, gone, before = App(strings), [], None, None
     for page in pages:
-        with open(page, encoding="utf-8", errors="replace") as h:
-            quotes = quoted(page, h.read())
-        for q in quotes:
+        for q in quoted(page, _on_disk("", page)):
             how, more = app.look(q.words)
             if how == "missing":
                 if gone is None:
                     gone = {w: g for path in reversed(words) for w, g in used_to_say(repo, path, since).items()}
                     before = App([(None, w) for w in gone])
-                own = before.find(q.words)
-                how, more = ("gone", (gone[own], says_now(app, gone, gone[own].now))) if own else ("unknown", None)
+                own = before.find(q.words) or before.with_other_capitals(q.words)
+                how, more = ("gone", (gone[own], _the_same_way(says_now(app, gone, gone[own].now), own, q.words))) if own else ("unknown", None)
             out.append((q, how, more))
+    if not out:
+        raise GitError("no words in bold in %s, so there is nothing to look for" % ", ".join(manuals))
     return out, unread
+
+
+def _the_same_way(now, own, words):
+    """The new words, read as the old ones were: when _Save draft is quoted as Save draft, _Keep draft is Keep draft."""
+    how = _read_as(own).index(words) if words in _read_as(own) else 0
+    return _read_as(now)[how] if now and how < len(_read_as(now)) else now
 
 
 def show(got, everything, back):
@@ -333,7 +429,9 @@ def show(got, everything, back):
     n = {how: sum(h == how for _, h, _ in got) for how in ("there", "capitals", "gone", "unknown")}
     print("still-there: %d quoted, %d in the app%s, %d gone from it, %d not found in it%s" % (
         len(got), n["there"] + n["capitals"], " (%d with other capitals)" % n["capitals"] if n["capitals"] else "", n["gone"], n["unknown"], back))
-    return n["gone"]
+    if n["unknown"] and not n["there"] + n["capitals"]:
+        print("not one of the %d is in the app. Are these the right files after --words, and can they be read?" % len(got))
+    return 1 if n["gone"] else 0 if n["there"] + n["capitals"] else 2
 
 
 def main(argv=None):
@@ -354,14 +452,14 @@ def main(argv=None):
     except GitError as e:
         print("still-there: %s" % str(e).split("\n")[0], file=sys.stderr)
         return 2
-    gone, short = show(got, given.all, back), "short history" in back
+    code, short = show(got, given.all, back), "short history" in back
     for path in unread:
         print("could not read %s" % path)
     if short:
         print("this copy has a short history, so words that went away before it starts cannot be seen (git fetch --unshallow)")
     elif back.startswith(" since"):
         print('looked no further back than "%s", so words that went away earlier are among those not found' % given.since)
-    return 1 if gone else 2 if unread or short else 0
+    return code or (2 if unread or short else 0)
 
 
 if __name__ == "__main__":

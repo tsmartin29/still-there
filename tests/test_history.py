@@ -66,7 +66,7 @@ class Gone(WithARepo):
         self.assertIn('"Delete 3 files" is now "Move {count} files to the bin"', self.check()[1])
 
     def test_plain_emphasis_is_never_reported(self):
-        self.repo.write("docs/a.md", "**Never** do **this at home**.\n")
+        self.repo.write("docs/a.md", "**Never** do **this at home**, press **Close**.\n")
         self.repo.commit()
         code, said = self.check()
         self.assertEqual(code, 0)
@@ -129,6 +129,38 @@ class Gone(WithARepo):
         self.repo.commit("move the words")
         self.assertIn('"Save draft" is now "Keep draft"  (%s ' % commit[:9], self.check(words="words.json")[1])
 
+    def test_the_folder_with_the_words_was_moved(self):
+        """Twice, and in the second move one text changed as well. What it said in the older folders still counts."""
+        self.app("app/more.json", all="Export all", note="A note", more="More", less="Less")
+        self.repo.commit("more words")
+        self.app(save="Keep draft", close="Close", out="Sign out")
+        renamed = self.repo.commit("other words")
+        self.repo.git("mv", "app", "locales")
+        self.repo.commit("move the words")
+        self.app("tools/a.json", wait="Please note", b="B", c="C", d="D")
+        self.repo.commit("words of something else")
+        self.repo.git("mv", "tools/a.json", "tools/b.json")
+        self.app("tools/b.json", wait="Please wait", b="B", c="C", d="D")
+        self.repo.write("src/x.txt", "")
+        self.repo.git("mv", "locales", "src/words")
+        self.app("src/words/more.json", all="Export", note="A note", more="More", less="Less")
+        moved = self.repo.commit("move them again")
+        self.repo.write("docs/a.md", "Press **Save draft**, **Export all** or **Close**. **Please note** this.\n")
+        said = self.check(words="src/words")[1]
+        self.assertIn('"Save draft" is now "Keep draft"  (%s ' % renamed[:9], said)
+        self.assertIn('"Export all" is now "Export"  (%s ' % moved[:9], said)
+        self.assertIn("still-there: 4 quoted, 1 in the app, 2 gone from it", said)
+
+    def test_the_last_time_counts_also_in_an_older_folder(self):
+        import os
+        self.addCleanup(os.environ.pop, "GIT_COMMITTER_DATE", None)
+        for n, step in enumerate((lambda: self.app("new/b.json", x="Save draft"), lambda: self.app("new/b.json", x="Store"), lambda: self.app(save="Keep draft", close="Close"),
+                                  lambda: self.repo.git("mv", "app/en.json", "new/en.json"))):
+            os.environ["GIT_COMMITTER_DATE"] = "2030-01-0%dT12:00:00" % (n + 1)
+            step()
+            commit = self.repo.commit("step %d" % n)
+        self.assertIn('"Save draft" is now "Keep draft"', self.check(words="new")[1])
+
     def rename(self, path, before, after, words="Save draft"):
         """One commit with the old words in this file, one with the new. -> what the tool prints"""
         self.repo.write(path, before)
@@ -165,6 +197,11 @@ class Gone(WithARepo):
         entry = 'msgid "%s"\nmsgstr "%s"\n\n'
         self.assertIn('"Save draft" is now "Keep draft"', self.rename("en.po", entry % ("k.save", "Save draft") + entry % ("k.close", "Close"),
                                                                        entry % ("k.close", "Shut") + entry % ("k.save", "Keep draft")))
+
+    def test_a_key_that_every_entry_has(self):
+        """Then the place in the file says what the new words are."""
+        page = "- id: save\n  text: %s\n- id: share\n  text: Share\n"
+        self.assertIn('"Save draft" is now "Keep draft"', self.rename("list.yml", page % "Save draft", page % "Keep draft"))
 
     def test_a_key_that_stands_there_twice_says_nothing(self):
         said = self.rename("w.ini", "[a]\ntitle = One\n[b]\ntitle = Two\n", "[a]\ntitle = One\n[b]\ntitle = Zwei\n[c]\ntitle = Three\n", "Two")
@@ -208,6 +245,42 @@ class Gone(WithARepo):
     def test_since_a_day_before_the_first_commit_cuts_nothing_off(self):
         self.assertIn("now or before", self.check("--since", "2001-01-01")[1])
 
+    def test_capitals_do_not_matter_in_the_past_either(self):
+        self.app(save="Keep draft", close="Close")
+        self.repo.write("docs/a.md", "Press **save Draft**.\n")
+        self.repo.commit("other words")
+        self.assertIn('"save Draft" is now "Keep draft"  (', self.check()[1])
+
+    def test_a_name_in_the_code_is_no_text(self):
+        """Manuals say **Warning** and **Note** in bold, and code is full of names such as 'warning'."""
+        self.repo.write("src/icons.ts", "export const icons = ['warning', 'note', 'Close'];\n")
+        self.repo.write("docs/a.md", "**Warning**: press **Close**. **Note** this.\n")
+        self.repo.commit("icons")
+        self.repo.write("src/icons.ts", "export const icons = ['Close'];\n")
+        self.repo.commit("fewer icons")
+        code, said = self.check(words="src")
+        self.assertEqual(code, 0, said)
+        self.assertIn("0 gone from it, 2 not found", said)
+
+    def test_marked_letters_in_the_past(self):
+        for path, line in (("w.resx", "<data><value>%s</value></data><data><value>S&amp;hare</value></data>\n"), ("w.po", 'msgid "%s"\nmsgstr ""\n\nmsgid "S&hare"\nmsgstr ""\n')):
+            with self.subTest(path=path):
+                mark = "&amp;" if path == "w.resx" else "_"
+                said = self.rename(path, line % (mark + "Save draft"), line % (mark + "Keep draft"))
+                self.assertIn('"Save draft" is now "Keep draft"  (', said)
+        self.assertIn('"Delete 3 files" is now "&Move {n} files"  (', self.rename("w.json", '["&Delete {n} files", "Share"]', '["&Move {n} files", "Share"]', "Delete 3 files"))
+
+    def test_files_in_other_encodings(self):
+        """Apple's genstrings and older Windows tools write UTF-16, some editors put a mark in front, and older Java files have one byte for each letter."""
+        for encoding, path, line in (("utf-16", "a.strings", '"a" = "%s";\n'), ("utf-16-le", "b.strings", '"a" = "%s";\n'), ("utf-16-be", "c.strings", '"a" = "%s";\n'),
+                                     ("utf-8-sig", "d.json", '{"a": "%s"}'), ("cp1252", "e.properties", "a=%s\n"), ("utf-8", "f.properties", "a=%s\n")):
+            with self.subTest(encoding=encoding):
+                self.repo.write("docs/a.md", "Press **Caf\u00e9 list**.\n")
+                for words in ("Caf\u00e9 list", "Caf\u00e9s"):
+                    self.repo.write_bytes(path, (line % words).encode(encoding))
+                    self.repo.commit(words)
+                self.assertIn('"Caf\u00e9 list" is now "Caf\u00e9s"', self.check(words=path)[1])
+
     def test_an_app_in_a_folder_of_a_larger_repository(self):
         self.app("shop/words/en.json", save="Save draft")
         self.repo.commit("a shop")
@@ -239,6 +312,39 @@ class Gone(WithARepo):
 
 
 class WhatItRefuses(WithARepo):
+    def test_not_one_word_is_in_the_app(self):
+        """Then the words come from the wrong file, or the tool cannot read it. That is no pass."""
+        self.app("app/other.json", hello="Hello")
+        self.repo.commit()
+        code, said = self.check(words="app/other.json")
+        self.assertEqual(code, 2, said)
+        self.assertIn("not one of the 3 is in the app. Are these the right files after --words, and can they be read?", said)
+
+    def test_one_that_went_away_counts_more(self):
+        self.app(save="Keep draft")
+        self.repo.write("docs/a.md", "Press **Save draft**.\n")
+        self.repo.commit()
+        code, said = self.check()
+        self.assertEqual(code, 1)
+        self.assertNotIn("not one of", said)
+        self.repo.write("docs/a.md", "Press **Save draft**, not **Share**.\n")
+        code, said = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("not one of the 2 is in the app", said)
+
+    def test_a_file_without_words(self):
+        self.repo.write("app/save.csv", "save,Save draft\n")
+        self.repo.commit()
+        code, said = self.check("--words", "app/save.csv")
+        self.assertEqual(code, 2)
+        self.assertIn("found no words in app/save.csv", said)
+
+    def test_a_manual_without_quoted_words(self):
+        self.repo.write("docs/a.md", "Press Save draft.\n")
+        code, said = self.check()
+        self.assertEqual(code, 2)
+        self.assertIn("no words in bold in docs", said)
+
     def test_no_manual(self):
         code, said = self.repo.tool("no-such-folder", "--words", "app/en.json")
         self.assertEqual(code, 2)

@@ -20,7 +20,7 @@ Gone = namedtuple("Gone", "when now")                         # when: the commit
 
 MANUALS = (".md", ".mdx", ".markdown", ".rst")
 SKIP = {".git", "node_modules", "vendor"}
-NOT_TEXT = re.compile(r"^(```|~~~).*?^\1[^\n]*$|<!--.*?-->|(?<!`)(`+)(?!`)[^`]*?(?:\*\*|__)[^`]*?(?<!`)\2(?!`)", re.S | re.M)
+NOT_TEXT = re.compile(r"^(```|~~~).*?^\1[^\n]*$|<!--.*?-->|(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\2(?!`)", re.S | re.M)      # every `code` in turn: else the end of one and the start of the next enclose the text between them
 BOLD = re.compile(r"(?<![*\\])\*\*(?=\S)((?:(?!\n\s*\n).)+?)(?<=\S)\*\*(?!\*)|(?<![\w\\])__(?=\S)((?:(?!\n\s*\n).)+?)(?<=\S)__(?!\w)", re.S)
 ROLE = re.compile(r":(?:guilabel|menuselection):`([^`]+)`")
 ARROWS = re.compile(r"\s*(?:-->|->|=>|>|→|›|»)\s*")
@@ -28,7 +28,7 @@ ARROWS = re.compile(r"\s*(?:-->|->|=>|>|→|›|»)\s*")
 
 def quoted(path, text):
     """The words this manual page quotes from the app: what is bold, and in reStructuredText also :guilabel: and :menuselection:."""
-    text = NOT_TEXT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+    text = NOT_TEXT.sub(lambda m: m.group(0) if m.group(2) and not re.search(r"\*\*|__", m.group(0)) else re.sub(r"[^\n]", " ", m.group(0)), text)
     found = [(m.start(), m.group(1) or m.group(2)) for m in BOLD.finditer(text)]
     if path.endswith(".rst"):
         found += [(m.start(), _no_accelerator(m.group(1))) for m in ROLE.finditer(text)]

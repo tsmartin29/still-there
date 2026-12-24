@@ -113,6 +113,8 @@ A check without the history would have reported 481 places instead of 9, with th
 
 These numbers are from a second try. After the first one, an AI agent that had never seen the tool found renamed words that it missed. The repairs were tested on small examples and checked on these same two projects, so it may do worse on a project it has never seen.
 
+It did: on a third project it saw 2 of 76 bold words, because it skipped those that stand between two pieces of `code`. That is repaired since December 24, 2026. The table above is from before that repair, so the tool now quotes more words than it says.
+
 ## Limits
 
 - A short word such as "Open" may still be somewhere in the app after the key in question has gone. Then nothing is reported.
@@ -126,4 +128,4 @@ These numbers are from a second try. After the first one, an AI agent that had n
 python3 -m unittest discover -s tests
 ```
 
-80 tests, no packages needed. They run on Python 3.9, 3.12 and 3.15, and they run the example on this page too.
+81 tests, no packages needed. They run on Python 3.9, 3.12 and 3.15, and they run the example on this page too.

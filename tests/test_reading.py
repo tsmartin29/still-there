@@ -30,6 +30,12 @@ class WordsInAManual(unittest.TestCase):
     def test_code_is_not_read(self):
         self.assertEqual(self.quoted("```\n**not this**\n```\nand `**nor this**`\n\n~~~js\n**nor that**\n~~~\n**This**\n"), [(9, "This")])
 
+    def test_bold_between_two_pieces_of_code(self):
+        """The end of one `code` and the start of the next are no code around the words between them (found on a manual with twelve bold words, of which the tool saw none)"""
+        self.assertEqual(self.quoted("Type `x`, press **Save draft**, then `y`.\n"), [(1, "Save draft")])
+        self.assertEqual(self.quoted("Type `x`.\n\nPress **Save draft**.\n\n**`Share`** sends `y` and `**no**`.\n"), [(3, "Save draft"), (5, "Share")])
+        self.assertEqual(self.quoted("One ` alone.\n\n**Save draft**, `x` and ``a ` b``, **Share**\n"), [(3, "Save draft"), (3, "Share")])
+
     def test_a_comment_is_not_read(self):
         self.assertEqual(self.quoted("<!-- **old** -->\n**New**\n"), [(2, "New")])
 
